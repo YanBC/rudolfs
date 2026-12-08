@@ -139,6 +139,16 @@ use `--prefix ''` to omit it. Objects are stored at
 Rudolfs's usual sharded OID path. Startup authenticates and checks the container
 with HEAD; it does not create a container.
 
+OSS HTTP timeouts are set in whole seconds and must be at least 1:
+
+| Flag | Environment variable | Default | Limits |
+|---|---|---|---|
+| `--connect-timeout` | `RUDOLFS_OSS_CONNECT_TIMEOUT` | `30` | Establishing each TCP/TLS connection |
+| `--request-timeout` | `RUDOLFS_OSS_REQUEST_TIMEOUT` | `3600` | Each whole request, including streaming the object body |
+
+Raise `--request-timeout` if large objects take longer than an hour to transfer
+between Rudolfs and OSS.
+
 Global `--key`, `--cache-dir`, and `--max-cache-size` options work with OSS.
 Uploads and downloads stream through Rudolfs, preserving encryption and SHA256
 verification. Authentication obtains a fresh `X-Auth-Token` for every operation,

@@ -19,6 +19,7 @@
 // SOFTWARE.
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use hex::FromHex;
 use structopt::StructOpt;
@@ -145,6 +146,34 @@ struct OssArgs {
     /// Proxy for OSS traffic, including authentication.
     #[structopt(long, env = "OSS_PROXY")]
     proxy: Option<String>,
+
+    /// Seconds allowed to connect to OSS.
+    #[structopt(
+        long,
+        default_value = "30",
+        env = "RUDOLFS_OSS_CONNECT_TIMEOUT",
+        parse(try_from_str = parse_timeout)
+    )]
+    connect_timeout: Duration,
+
+    /// Seconds allowed for each whole OSS request, including the object
+    /// body. Large transfers over slow links need a longer limit.
+    #[structopt(
+        long,
+        default_value = "3600",
+        env = "RUDOLFS_OSS_REQUEST_TIMEOUT",
+        parse(try_from_str = parse_timeout)
+    )]
+    request_timeout: Duration,
+}
+
+/// Parses a positive number of whole seconds.
+fn parse_timeout(value: &str) -> Result<Duration, String> {
+    match value.parse::<u64>() {
+        Ok(0) => Err("timeout must be at least 1 second".into()),
+        Ok(secs) => Ok(Duration::from_secs(secs)),
+        Err(_) => Err("timeout must be a whole number of seconds".into()),
+    }
 }
 
 #[derive(StructOpt)]
@@ -237,7 +266,10 @@ impl OssArgs {
             self.auth_user,
             self.auth_key,
         );
-        builder.prefix(self.prefix);
+        builder
+            .prefix(self.prefix)
+            .connect_timeout(self.connect_timeout)
+            .request_timeout(self.request_timeout);
         if let Some(proxy) = self.proxy {
             builder.proxy(proxy);
         }
@@ -289,4 +321,60 @@ async fn main() {
     };
 
     std::process::exit(exit_code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_timeouts() {
+        assert_eq!(parse_timeout("3600"), Ok(Duration::from_secs(3600)));
+        assert!(parse_timeout("0").is_err());
+        assert!(parse_timeout("-1").is_err());
+        assert!(parse_timeout("1.5").is_err());
+        assert!(parse_timeout("").is_err());
+    }
+
+    #[test]
+    fn oss_timeout_defaults_and_flags() {
+        let base = [
+            "rudolfs",
+            "oss",
+            "--endpoint",
+            "https://oss.example",
+            "--namescope",
+            "NS",
+            "--container",
+            "c",
+            "--auth-user",
+            "u",
+            "--auth-key",
+            "k",
+        ];
+        let oss = |args: &[&str]| match Args::from_iter_safe(args) {
+            Ok(Args {
+                backend: Backend::Oss(oss),
+                ..
+            }) => Ok(oss),
+            Ok(_) => panic!("not the oss backend"),
+            Err(e) => Err(e),
+        };
+        // Skip when the environment overrides the defaults.
+        if std::env::var_os("RUDOLFS_OSS_CONNECT_TIMEOUT").is_none()
+            && std::env::var_os("RUDOLFS_OSS_REQUEST_TIMEOUT").is_none()
+        {
+            let args = oss(&base).unwrap();
+            assert_eq!(args.connect_timeout, Duration::from_secs(30));
+            assert_eq!(args.request_timeout, Duration::from_secs(3600));
+        }
+        let mut custom = base.to_vec();
+        custom.extend(["--connect-timeout", "5", "--request-timeout", "7200"]);
+        let args = oss(&custom).unwrap();
+        assert_eq!(args.connect_timeout, Duration::from_secs(5));
+        assert_eq!(args.request_timeout, Duration::from_secs(7200));
+        let mut zero = base.to_vec();
+        zero.extend(["--request-timeout", "0"]);
+        assert!(oss(&zero).is_err());
+    }
 }

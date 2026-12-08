@@ -8,6 +8,32 @@ use reqwest::{Client, Method, Response, StatusCode, Url, header};
 
 use super::{LFSObject, Storage, StorageKey, StorageStream};
 
+/// HTTP client settings for the OSS backend.
+#[derive(Clone, Debug)]
+pub struct ClientOptions {
+    /// Proxy for all OSS requests, including authentication.
+    pub proxy: Option<String>,
+    /// Maximum time to establish a TCP/TLS connection.
+    pub connect_timeout: Duration,
+    /// Maximum time for a whole request, including the response body.
+    pub request_timeout: Duration,
+}
+
+impl ClientOptions {
+    pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+    pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(3600);
+}
+
+impl Default for ClientOptions {
+    fn default() -> Self {
+        Self {
+            proxy: None,
+            connect_timeout: Self::DEFAULT_CONNECT_TIMEOUT,
+            request_timeout: Self::DEFAULT_REQUEST_TIMEOUT,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Backend {
     client: Client,
@@ -26,8 +52,13 @@ impl Backend {
         auth_user: String,
         auth_key: String,
         prefix: String,
-        proxy: Option<String>,
+        options: ClientOptions,
     ) -> Result<Self, Error> {
+        ensure!(
+            !options.connect_timeout.is_zero()
+                && !options.request_timeout.is_zero(),
+            "OSS timeouts must be greater than zero"
+        );
         let mut base = Url::parse(&endpoint).context("Invalid OSS endpoint")?;
         ensure!(
             matches!(base.scheme(), "http" | "https")
@@ -68,9 +99,9 @@ impl Backend {
         );
         let mut client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(600));
-        if let Some(proxy) = proxy {
+            .connect_timeout(options.connect_timeout)
+            .timeout(options.request_timeout);
+        if let Some(proxy) = options.proxy {
             client = client.proxy(
                 reqwest::Proxy::all(proxy).context("Invalid OSS proxy")?,
             );
@@ -331,7 +362,7 @@ mod tests {
                 "user".into(),
                 "secret".into(),
                 prefix.into(),
-                None,
+                ClientOptions::default(),
             )
             .await
             .unwrap()
@@ -507,7 +538,7 @@ mod tests {
                 "user".into(),
                 "secret".into(),
                 "lfs".into(),
-                None
+                ClientOptions::default()
             )
             .await
             .is_err()
@@ -520,7 +551,7 @@ mod tests {
             "user".into(),
             "secret".into(),
             "lfs".into(),
-            None,
+            ClientOptions::default(),
         )
         .await
         .err()
@@ -538,7 +569,10 @@ mod tests {
             "user".into(),
             "secret".into(),
             "lfs".into(),
-            Some(proxy.endpoint.clone()),
+            ClientOptions {
+                proxy: Some(proxy.endpoint.clone()),
+                ..ClientOptions::default()
+            },
         )
         .await
         .unwrap();
@@ -549,5 +583,72 @@ mod tests {
             .unwrap();
         assert_eq!(backend.get(&key()).await.unwrap().unwrap().len(), 0);
         assert_eq!(proxy.state.auths.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn rejects_zero_timeouts() {
+        for options in [
+            ClientOptions {
+                connect_timeout: Duration::ZERO,
+                ..ClientOptions::default()
+            },
+            ClientOptions {
+                request_timeout: Duration::ZERO,
+                ..ClientOptions::default()
+            },
+        ] {
+            let error = Backend::new(
+                "http://oss.invalid".into(),
+                "TEST".into(),
+                "bucket".into(),
+                "user".into(),
+                "secret".into(),
+                "lfs".into(),
+                options,
+            )
+            .await
+            .err()
+            .unwrap();
+            assert!(error.to_string().contains("timeouts"));
+        }
+    }
+
+    #[tokio::test]
+    async fn request_timeout_is_applied() {
+        // Accepts connections but never answers.
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut sockets = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                sockets.push(socket);
+            }
+        });
+        let started = std::time::Instant::now();
+        let error = Backend::new(
+            format!("http://{addr}"),
+            "TEST".into(),
+            "bucket".into(),
+            "user".into(),
+            "secret".into(),
+            "lfs".into(),
+            ClientOptions {
+                request_timeout: Duration::from_millis(200),
+                ..ClientOptions::default()
+            },
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(
+            error
+                .chain()
+                .filter_map(|e| e.downcast_ref::<reqwest::Error>())
+                .any(reqwest::Error::is_timeout),
+            "{error:?}"
+        );
+        server.abort();
     }
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+ - OSS connect and request timeouts are configurable with
+   `--connect-timeout` / `RUDOLFS_OSS_CONNECT_TIMEOUT` (default 30 seconds)
+   and `--request-timeout` / `RUDOLFS_OSS_REQUEST_TIMEOUT` (default 1 hour,
+   previously a fixed 10 minutes).
  - Replaced the unmaintained Rusoto crate with Amazon's official AWS SDK for
    Rust (`aws-sdk-s3`). (#66)
    - Kubernetes IRSA (web identity) credentials are now supported via the

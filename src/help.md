@@ -30,3 +30,6 @@ EXAMPLES
       # Set OSS_ENDPOINT, OSS_NAMESCOPE, OSS_CONTAINER,
       # OSS_AUTHUSER, and OSS_AUTHKEY in the environment.
       rudolfs --cache-dir=my_local_cache oss --proxy=http://127.0.0.1:6003
+
+    OSS timeouts default to 30 seconds to connect and 3600 seconds per request;
+    set RUDOLFS_OSS_CONNECT_TIMEOUT / RUDOLFS_OSS_REQUEST_TIMEOUT to change them.

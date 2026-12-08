@@ -33,6 +33,7 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::{self, Future, TryFutureExt};
 use hyper::{
@@ -45,7 +46,8 @@ use crate::app::App;
 use crate::error::Error;
 use crate::logger::Logger;
 use crate::storage::{
-    Cached, Disk, Encrypted, Oss, Retrying, S3, Storage, Verify,
+    Cached, Disk, Encrypted, Oss, OssClientOptions, Retrying, S3, Storage,
+    Verify,
 };
 
 #[cfg(feature = "faulty")]
@@ -231,7 +233,7 @@ pub struct OssServerBuilder {
     auth_user: String,
     auth_key: String,
     prefix: String,
-    proxy: Option<String>,
+    client: OssClientOptions,
     key: Option<[u8; 32]>,
     cache: Option<Cache>,
 }
@@ -251,7 +253,7 @@ impl OssServerBuilder {
             auth_user,
             auth_key,
             prefix: "lfs".into(),
-            proxy: None,
+            client: OssClientOptions::default(),
             key: None,
             cache: None,
         }
@@ -265,7 +267,20 @@ impl OssServerBuilder {
 
     /// Sets an HTTP proxy used for all OSS requests, including authentication.
     pub fn proxy(&mut self, proxy: String) -> &mut Self {
-        self.proxy = Some(proxy);
+        self.client.proxy = Some(proxy);
+        self
+    }
+
+    /// Sets the time allowed to connect to OSS (default: 30 seconds).
+    pub fn connect_timeout(&mut self, timeout: Duration) -> &mut Self {
+        self.client.connect_timeout = timeout;
+        self
+    }
+
+    /// Sets the time allowed for each whole OSS request, including the
+    /// object body (default: 1 hour).
+    pub fn request_timeout(&mut self, timeout: Duration) -> &mut Self {
+        self.client.request_timeout = timeout;
         self
     }
 
@@ -291,7 +306,7 @@ impl OssServerBuilder {
             self.auth_user,
             self.auth_key,
             self.prefix,
-            self.proxy,
+            self.client,
         )
         .await?;
         let oss = Retrying::new(oss);

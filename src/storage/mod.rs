@@ -33,7 +33,7 @@ pub use disk::Backend as Disk;
 pub use encrypt::Backend as Encrypted;
 #[cfg(feature = "faulty")]
 pub use faulty::Backend as Faulty;
-pub use oss::Backend as Oss;
+pub use oss::{Backend as Oss, ClientOptions as OssClientOptions};
 pub use retrying::Backend as Retrying;
 pub use s3::Backend as S3;
 pub use verify::Backend as Verify;
