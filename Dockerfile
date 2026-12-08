@@ -30,7 +30,7 @@ RUN \
 		*) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
 	esac && \
 	rustup target add "${CARGO_BUILD_TARGET}" && \
-	cargo build --release --target "${CARGO_BUILD_TARGET}" && \
+	cargo build --locked --release --target "${CARGO_BUILD_TARGET}" && \
 	mkdir -p /build && \
 	cp target/${CARGO_BUILD_TARGET}/release/rudolfs /build/ && \
 	strip /build/rudolfs

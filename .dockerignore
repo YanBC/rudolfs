@@ -4,5 +4,6 @@
 # Only include these files.
 !/src/**
 !/templates/**
+!/docs/openapi.json
 !/Cargo.toml
 !/Cargo.lock
